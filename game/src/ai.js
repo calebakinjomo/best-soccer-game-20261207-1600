@@ -6,6 +6,11 @@ import { AI, PITCH, PLAYER } from './config.js';
 import { kickBall } from './physics.js';
 import { movePlayer, nearestTeammate, passTarget } from './teams.js';
 
+// When each player first took the ball. A carrier holds it for a beat before
+// picking a pass: the 0.35 pass roll in runAttackAI runs once a step (60/s),
+// so unguarded it fires within ~3 frames and the AI never dribbles at all.
+const ballSince = new WeakMap();
+
 /** Where a player should stand when their team has the ball: home spot pulled toward it. */
 export function attackingSpot(player, ball) {
   const pull = player.role === 'GK' ? 0.05 : 0.38;
@@ -51,6 +56,9 @@ function seek(player, target, speed, dt) {
  */
 export function runOutfieldAI(player, side, ball, carrier, hasBall, now, dt) {
   if (player.role === 'GK') return;
+  // Not the carrier this step: forget when they last had the ball, so the
+  // hold timer in runAttackAI starts fresh the next time they receive it.
+  ballSince.delete(player);
   const speed = PLAYER.walkSpeed * 0.92;
 
   if (hasBall) {
@@ -138,7 +146,11 @@ export function runAttackAI(carrier, side, ball, now) {
   }
 
   const target = passTarget(carrier, side);
-  if (target && Math.random() < 0.35) {
+  // Only pass once the carrier has held the ball for a beat — otherwise the
+  // per-step roll fires almost immediately and the AI never dribbles.
+  if (!ballSince.has(carrier)) ballSince.set(carrier, now);
+  const heldFor = now - ballSince.get(carrier);
+  if (target && heldFor > 0.9 && Math.random() < 0.35) {
     const lead = 0.35;
     kickBall(
       ball,
